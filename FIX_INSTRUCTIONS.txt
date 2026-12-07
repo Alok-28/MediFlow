@@ -1,0 +1,65 @@
+═══════════════════════════════════════════════════════════
+   MEDIFLOW - FIX DUPLICATE BACKEND STRUCTURE
+═══════════════════════════════════════════════════════════
+
+PROBLEM:
+You have 2 backend folders causing conflicts:
+  
+  ✗ C:\Users\Alok\MediFlow\MediFlow\backend (OLD - has auth.py, main.py, etc.)
+  ✓ C:\Users\Alok\MediFlow\backend (NEW - has app\api\core structure)
+
+SOLUTION:
+
+Option 1: RUN AUTOMATED SCRIPT (EASIEST)
+─────────────────────────────────────────
+1. Right-click on: fix_structure.ps1
+2. Select "Run with PowerShell"
+3. Type 'YES' when prompted to delete the duplicate
+4. Close and reopen VSCode to: C:\Users\Alok\MediFlow
+
+Option 2: MANUAL FIX
+─────────────────────────────────────────
+1. Open PowerShell in: C:\Users\Alok\MediFlow
+
+2. Copy frontend to root:
+   xcopy /E /I "MediFlow\frontend" "frontend"
+
+3. Delete the duplicate folder:
+   rmdir /s /q "MediFlow"
+
+4. Close and reopen VSCode to: C:\Users\Alok\MediFlow
+
+VERIFY:
+─────────────────────────────────────────
+After cleanup, you should have:
+
+C:\Users\Alok\MediFlow\
+├── backend\              ✓ Clean Architecture
+│   └── app\
+├── frontend\             ✓ React app
+├── database\             ✓ SQL schema
+├── README.md
+├── DATABASE_SETUP.md
+└── QUICK_START.md
+
+CURRENT VSCODE FOLDER:
+─────────────────────────────────────────
+Check VSCode bottom-left corner:
+  ✓ Should show: "MediFlow"
+  ✗ NOT: "MediFlow > MediFlow"
+
+If it shows "MediFlow > MediFlow":
+  → You're in the WRONG folder
+  → Close VSCode
+  → Open: C:\Users\Alok\MediFlow
+
+AFTER FIX:
+─────────────────────────────────────────
+1. Follow QUICK_START.md to:
+   - Setup Supabase database
+   - Configure .env files
+   - Run backend & frontend
+
+2. Everything will work smoothly!
+
+═══════════════════════════════════════════════════════════
