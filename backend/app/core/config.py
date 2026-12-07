@@ -26,12 +26,16 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: str = ""
     
     # CORS
-    CORS_ORIGINS: str = "http://localhost:5173,http://localhost:5174"
+    CORS_ORIGINS: str = "http://localhost:5173,http://localhost:5174,https://medi-flow-vya7.vercel.app"
     
     @property
     def cors_origins_list(self) -> List[str]:
         """Convert CORS_ORIGINS string to list"""
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",")]
+        origins = [origin.strip() for origin in self.CORS_ORIGINS.split(",")]
+        # In production, also allow the specific Vercel domain
+        if not self.DEBUG:
+            origins.append("https://medi-flow-vya7.vercel.app")
+        return origins if origins else ["*"]
     
     # Email (Optional)
     SMTP_HOST: str = "smtp.gmail.com"
