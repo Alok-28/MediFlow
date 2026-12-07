@@ -39,7 +39,7 @@ async def get_doctors(
     specialization: Optional[str] = Query(None, description="Filter by specialization")
 ):
     """
-    Get all doctors with optional filters
+    Get all doctors with optional filters - Public endpoint (no auth required)
     """
     supabase = get_supabase_client()
     query = supabase.table("doctors").select("*, profiles(*), clinics(*)")

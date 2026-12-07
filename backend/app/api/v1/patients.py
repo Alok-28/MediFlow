@@ -71,12 +71,18 @@ async def update_my_profile(
 
 
 @router.get("/", response_model=List[PatientResponse])
-async def get_patients(current_user: dict = Depends(require_staff)):
+async def get_patients(current_user: dict = Depends(get_current_user)):
     """
-    Get all patients (Staff only)
+    Get patients - Staff can see all, patients see only themselves
     """
     supabase = get_supabase_client()
-    response = supabase.table("patients").select("*, profiles(*)").execute()
+    
+    # If patient role, return only their own profile
+    if current_user.get("role") == "patient":
+        response = supabase.table("patients").select("*, profiles(*)").eq("user_id", current_user["id"]).execute()
+    else:
+        # Staff can see all patients
+        response = supabase.table("patients").select("*, profiles(*)").execute()
     
     return response.data if response.data else []
 
