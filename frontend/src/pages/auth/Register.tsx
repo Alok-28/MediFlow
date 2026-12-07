@@ -46,6 +46,7 @@ export const Register: React.FC = () => {
         email: data.email,
         password: data.password,
         full_name: data.name,
+        phone: data.phone,
         role: data.role,
       });
 
