@@ -1,268 +1,162 @@
-import React from 'react';
-import { Users, UserCog, Calendar, TrendingUp, Star } from 'lucide-react';
-import { Card } from '../ui/Card';
-import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { motion } from 'framer-motion';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { CalendarDays, CalendarPlus, Stethoscope, UserPlus, Users, BarChart3 } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useAuth } from '../../contexts/AuthContext';
+import { byTime, lastNDays, localDate, sentence, useClinicOverview } from '../../lib/clinicData';
+import { formatDate, formatTime } from '../../utils/format';
+import { EmptyPanel, ErrorBanner, ListSkeleton, PageHeader, Panel, Stat, StatusPill, greeting } from './parts';
 
-const mockAppointmentsData = [
-  { name: 'Jan', value: 65 },
-  { name: 'Feb', value: 78 },
-  { name: 'Mar', value: 90 },
-  { name: 'Apr', value: 81 },
-  { name: 'May', value: 96 },
-  { name: 'Jun', value: 105 },
+const QUICK = [
+  { to: '/doctors', label: 'Doctors', icon: Stethoscope },
+  { to: '/patients', label: 'Patients', icon: Users },
+  { to: '/users', label: 'People', icon: UserPlus },
+  { to: '/analytics', label: 'Reports', icon: BarChart3 },
 ];
-
-const mockPatientGrowthData = [
-  { name: 'Jan', value: 340 },
-  { name: 'Feb', value: 398 },
-  { name: 'Mar', value: 456 },
-  { name: 'Apr', value: 502 },
-  { name: 'May', value: 578 },
-  { name: 'Jun', value: 634 },
-];
-
-const recentActivities = [
-  { id: 1, patient: 'John Smith', action: 'Appointment scheduled', time: '10 minutes ago', doctor: 'Dr. Sarah Johnson' },
-  { id: 2, patient: 'Emma Wilson', action: 'Prescription issued', time: '25 minutes ago', doctor: 'Dr. Michael Chen' },
-  { id: 3, patient: 'Robert Brown', action: 'Check-up completed', time: '1 hour ago', doctor: 'Dr. Sarah Johnson' },
-  { id: 4, patient: 'Lisa Anderson', action: 'Lab results uploaded', time: '2 hours ago', doctor: 'Dr. Emily Davis' },
-];
-
-const upcomingAppointments = [
-  { id: 1, patient: 'Sarah Miller', time: '10:00 AM', doctor: 'Dr. Sarah Johnson', type: 'Consultation' },
-  { id: 2, patient: 'James Davis', time: '11:30 AM', doctor: 'Dr. Michael Chen', type: 'Follow-up' },
-  { id: 3, patient: 'Maria Garcia', time: '02:00 PM', doctor: 'Dr. Emily Davis', type: 'Emergency' },
-  { id: 4, patient: 'David Wilson', time: '03:30 PM', doctor: 'Dr. Sarah Johnson', type: 'Consultation' },
-];
-
-const StatCard: React.FC<{
-  icon: React.ReactNode;
-  title: string;
-  value: string | number;
-  trend?: string;
-  delay: number;
-}> = ({ icon, title, value, trend, delay }) => (
-  <motion.div
-    initial={{ opacity: 0, y: 20 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ delay }}
-  >
-    <Card className="hover:shadow-md transition-shadow">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-sm text-text-secondary mb-1">{title}</p>
-          <h3 className="text-3xl font-bold text-text-primary">{value}</h3>
-          {trend && (
-            <p className="text-xs text-success mt-2 flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" />
-              {trend}
-            </p>
-          )}
-        </div>
-        <div className="p-3 bg-primary-teal/10 rounded-lg">{icon}</div>
-      </div>
-    </Card>
-  </motion.div>
-);
 
 export const AdminDashboard: React.FC = () => {
+  const { user } = useAuth();
+  const { visits, patients, doctors, loading, error } = useClinicOverview();
+  const today = localDate();
+
+  const todays = useMemo(
+    () => visits.filter((v) => v.date === today && v.status !== 'cancelled').sort(byTime),
+    [visits, today]
+  );
+
+  const week = useMemo(() => {
+    const days = lastNDays(7);
+    return days.map((d) => ({
+      day: formatDate(d, 'EEE'),
+      date: d,
+      count: visits.filter((v) => v.date === d && v.status !== 'cancelled').length,
+    }));
+  }, [visits]);
+
+  const weekTotal = week.reduce((s, d) => s + d.count, 0);
+
+  const recent = useMemo(
+    () =>
+      [...visits]
+        .filter((v) => v.createdAt)
+        .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
+        .slice(0, 5),
+    [visits]
+  );
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-text-primary">Admin Dashboard</h1>
-        <p className="text-sm text-text-secondary mt-1">
-          Clinic oversight and operations management
-        </p>
+      <PageHeader
+        title={`${greeting()}, ${user?.name?.split(' ')[0] ?? 'there'}`}
+        subtitle={formatDate(new Date(), 'EEEE, d MMMM')}
+        action={
+          <Link
+            to="/appointments"
+            className="inline-flex items-center gap-2 self-start rounded-full bg-pine px-4 py-2.5 text-sm font-semibold text-white hover:bg-pine-700"
+          >
+            <CalendarPlus className="h-4 w-4" aria-hidden /> Book appointment
+          </Link>
+        }
+      />
+
+      {error && <ErrorBanner message={error} />}
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Stat label="Appointments today" value={error ? null : todays.length} loading={loading} tone="strong" icon={<CalendarDays className="h-5 w-5" />} />
+        <Stat label="Last 7 days" value={error ? null : weekTotal} loading={loading} hint="Excludes cancelled" />
+        <Stat label="Patients" value={patients} loading={loading} hint="Registered profiles" />
+        <Stat label="Doctors" value={doctors} loading={loading} hint="With a profile" />
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <StatCard
-          icon={<Users className="w-6 h-6 text-primary-teal" />}
-          title="Total Patients"
-          value="634"
-          trend="+12% from last month"
-          delay={0}
-        />
-        <StatCard
-          icon={<UserCog className="w-6 h-6 text-primary-teal" />}
-          title="Total Doctors"
-          value="24"
-          trend="+2 new doctors"
-          delay={0.1}
-        />
-        <StatCard
-          icon={<Calendar className="w-6 h-6 text-primary-teal" />}
-          title="Appointments Today"
-          value="18"
-          delay={0.2}
-        />
-        <StatCard
-          icon={<Star className="w-6 h-6 text-primary-teal" />}
-          title="Patient Satisfaction"
-          value="4.8/5.0"
-          trend="+0.2 from last month"
-          delay={0.3}
-        />
-      </div>
+      <nav aria-label="Quick links" className="flex flex-wrap gap-2">
+        {QUICK.map(({ to, label, icon: Icon }) => (
+          <Link
+            key={to}
+            to={to}
+            className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm text-slate-700 ring-1 ring-slate-200 transition-colors hover:text-pine hover:ring-primary-teal"
+          >
+            <Icon className="h-4 w-4 text-primary-teal" aria-hidden />
+            {label}
+          </Link>
+        ))}
+      </nav>
 
-      {/* Quick Actions */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Link to="/doctors" className="p-4 bg-white rounded-xl border border-border hover:border-primary-teal hover:shadow-sm transition-all text-center">
-          <UserCog className="w-6 h-6 text-primary-teal mx-auto mb-2" />
-          <span className="text-sm font-medium text-text-primary">Manage Doctors</span>
-        </Link>
-        <Link to="/patients" className="p-4 bg-white rounded-xl border border-border hover:border-primary-teal hover:shadow-sm transition-all text-center">
-          <Users className="w-6 h-6 text-primary-teal mx-auto mb-2" />
-          <span className="text-sm font-medium text-text-primary">Manage Patients</span>
-        </Link>
-        <Link to="/appointments" className="p-4 bg-white rounded-xl border border-border hover:border-primary-teal hover:shadow-sm transition-all text-center">
-          <Calendar className="w-6 h-6 text-primary-teal mx-auto mb-2" />
-          <span className="text-sm font-medium text-text-primary">Appointments</span>
-        </Link>
-        <Link to="/analytics" className="p-4 bg-white rounded-xl border border-border hover:border-primary-teal hover:shadow-sm transition-all text-center">
-          <TrendingUp className="w-6 h-6 text-primary-teal mx-auto mb-2" />
-          <span className="text-sm font-medium text-text-primary">View Reports</span>
-        </Link>
-      </div>
+      <div className="grid gap-6 lg:grid-cols-5">
+        <Panel title="Today’s schedule" className="lg:col-span-3" action={<Link to="/appointments" className="text-sm text-primary-teal hover:underline">All appointments</Link>}>
+          {loading ? (
+            <ListSkeleton />
+          ) : todays.length === 0 ? (
+            <EmptyPanel
+              icon={<CalendarDays className="h-8 w-8" />}
+              title="Nothing booked for today"
+              body="Appointments booked for today will show up here in time order."
+              action={<Link to="/appointments" className="text-sm font-medium text-primary-teal hover:underline">Book an appointment</Link>}
+            />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {todays.slice(0, 8).map((v) => (
+                <li key={v.id} className="flex items-center gap-4 py-3">
+                  <span className="w-[72px] shrink-0 whitespace-nowrap font-display text-sm font-semibold tabular-nums text-pine">
+                    {v.time ? formatTime(v.time) : '—'}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-slate-800">{v.patientName}</p>
+                    <p className="truncate text-sm text-slate-500">
+                      {v.doctorName} · {sentence(v.type).toLowerCase()}
+                    </p>
+                  </div>
+                  <StatusPill status={v.status} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
 
-      {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Appointments Chart */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-        >
-          <Card>
-            <h3 className="text-lg font-semibold text-text-primary mb-4">
-              Appointments Per Month
-            </h3>
-            <ResponsiveContainer width="100%" height={250}>
-              <BarChart data={mockAppointmentsData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                <XAxis dataKey="name" tick={{ fontSize: 12 }} stroke="#64748B" />
-                <YAxis tick={{ fontSize: 12 }} stroke="#64748B" />
+        <Panel title="Bookings, last 7 days" className="lg:col-span-2">
+          {loading ? (
+            <div className="h-[220px] animate-pulse rounded-xl bg-slate-100" />
+          ) : weekTotal === 0 ? (
+            <EmptyPanel icon={<BarChart3 className="h-8 w-8" />} title="No bookings this week" body="The chart fills in as appointments are made." />
+          ) : (
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={week} margin={{ top: 8, right: 0, left: -24, bottom: 0 }}>
+                <CartesianGrid vertical={false} stroke="#EEF2F1" />
+                <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#64748B' }} />
+                <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#94A3B8' }} />
                 <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#fff',
-                    border: '1px solid #E5E7EB',
-                    borderRadius: '8px',
-                  }}
+                  cursor={{ fill: 'rgba(47,160,132,0.08)' }}
+                  formatter={(v) => [v, 'Appointments']}
+                  labelFormatter={(_, p) => (p?.[0] ? formatDate(p[0].payload.date, 'EEE, d MMM') : '')}
+                  contentStyle={{ borderRadius: 12, border: '1px solid #E2E8F0', fontSize: 13 }}
                 />
-                <Bar dataKey="value" fill="#2FA084" radius={[8, 8, 0, 0]} />
+                <Bar dataKey="count" fill="#2FA084" radius={[6, 6, 0, 0]} maxBarSize={36} />
               </BarChart>
             </ResponsiveContainer>
-          </Card>
-        </motion.div>
-
-        {/* Patient Growth Chart */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.5 }}
-        >
-          <Card>
-            <h3 className="text-lg font-semibold text-text-primary mb-4">
-              Patient Growth
-            </h3>
-            <ResponsiveContainer width="100%" height={250}>
-              <LineChart data={mockPatientGrowthData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                <XAxis dataKey="name" tick={{ fontSize: 12 }} stroke="#64748B" />
-                <YAxis tick={{ fontSize: 12 }} stroke="#64748B" />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#fff',
-                    border: '1px solid #E5E7EB',
-                    borderRadius: '8px',
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="value"
-                  stroke="#6FCF97"
-                  strokeWidth={3}
-                  dot={{ fill: '#6FCF97', r: 4 }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </Card>
-        </motion.div>
+          )}
+        </Panel>
       </div>
 
-      {/* Tables */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Upcoming Appointments */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.6 }}
-        >
-          <Card>
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-text-primary">
-                Upcoming Appointments
-              </h3>
-              <Link to="/appointments" className="text-sm text-primary-teal hover:text-primary-dark-teal">
-                View all
-              </Link>
-            </div>
-            <div className="space-y-3">
-              {upcomingAppointments.map((appointment) => (
-                <div
-                  key={appointment.id}
-                  className="flex items-center justify-between p-3 bg-primary-secondary rounded-lg"
-                >
-                  <div>
-                    <p className="text-sm font-medium text-text-primary">
-                      {appointment.patient}
-                    </p>
-                    <p className="text-xs text-text-secondary">
-                      {appointment.doctor} • {appointment.type}
-                    </p>
-                  </div>
-                  <div className="text-sm font-medium text-primary-teal">
-                    {appointment.time}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Card>
-        </motion.div>
-
-        {/* Recent Activities */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.7 }}
-        >
-          <Card>
-            <h3 className="text-lg font-semibold text-text-primary mb-4">
-              Recent Activities
-            </h3>
-            <div className="space-y-4">
-              {recentActivities.map((activity) => (
-                <div key={activity.id} className="flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-primary-teal mt-1.5"></div>
-                  <div className="flex-1">
-                    <p className="text-sm text-text-primary">
-                      <span className="font-medium">{activity.patient}</span> -{' '}
-                      {activity.action}
-                    </p>
-                    <p className="text-xs text-text-secondary mt-0.5">
-                      {activity.doctor} • {activity.time}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Card>
-        </motion.div>
-      </div>
+      <Panel title="Recently booked">
+        {loading ? (
+          <ListSkeleton rows={2} />
+        ) : recent.length === 0 ? (
+          <p className="text-sm text-slate-500">New bookings will be listed here.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {recent.map((v) => (
+              <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <p className="text-slate-700">
+                  <span className="font-medium text-slate-900">{v.patientName}</span> with {v.doctorName}
+                </p>
+                <p className="text-slate-500">
+                  For {formatDate(v.date, 'd MMM')}
+                  {v.time ? ` at ${formatTime(v.time)}` : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
     </div>
   );
 };

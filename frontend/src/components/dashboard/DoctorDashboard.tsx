@@ -1,588 +1,259 @@
-import React, { useState, useEffect } from 'react';
-import { Users, Calendar, Clock, Plus, Phone, MapPin, Mail, ShieldAlert, Heart, Trash } from 'lucide-react';
-import { Card } from '../ui/Card';
-import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
-import { Textarea } from '../ui/Textarea';
-import { Modal } from '../ui/Modal';
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { CalendarDays, CheckCircle2, Droplet, Mail, MapPin, Phone, Plus, Stethoscope, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatDate } from '../../utils/format';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Link } from 'react-router-dom';
-import type { Appointment, Patient, Prescription, Medication } from '../../types';
+import { axiosInstance } from '../../lib/axios';
+import { byTime, localDate, sentence, useVisits, type Visit } from '../../lib/clinicData';
+import { formatDate, formatTime, getInitials } from '../../utils/format';
+import { Modal } from '../ui/Modal';
+import { Input } from '../ui/Input';
+import { Textarea } from '../ui/Textarea';
+import { Button } from '../ui/Button';
+import { EmptyPanel, ErrorBanner, ListSkeleton, PageHeader, Panel, Stat, StatusPill, greeting } from './parts';
 
-const mockPatients: Patient[] = [
-  {
-    id: '1',
-    name: 'John Smith',
-    email: 'john.smith@email.com',
-    phone: '1234567890',
-    dateOfBirth: '1985-03-15',
-    gender: 'male' as const,
-    address: '123 Main St, New York, NY 10001',
-    bloodGroup: 'O+',
-    emergencyContact: '0987654321',
-    createdAt: '2024-01-15',
-    updatedAt: '2024-01-15',
-  },
-  {
-    id: '2',
-    name: 'Emma Wilson',
-    email: 'emma.wilson@email.com',
-    phone: '2345678901',
-    dateOfBirth: '1990-07-22',
-    gender: 'female' as const,
-    address: '456 Oak Ave, Los Angeles, CA 90001',
-    bloodGroup: 'A+',
-    emergencyContact: '1098765432',
-    createdAt: '2024-02-10',
-    updatedAt: '2024-02-10',
-  },
-  {
-    id: '3',
-    name: 'Michael Brown',
-    email: 'michael.brown@email.com',
-    phone: '3456789012',
-    dateOfBirth: '1978-11-30',
-    gender: 'male' as const,
-    address: '789 Pine Rd, Chicago, IL 60601',
-    bloodGroup: 'B+',
-    emergencyContact: '2109876543',
-    createdAt: '2024-03-05',
-    updatedAt: '2024-03-05',
-  },
-];
+type Med = { medication_name: string; dosage: string; frequency: string; duration: string; instructions: string };
+const blankMed = (): Med => ({ medication_name: '', dosage: '', frequency: '', duration: '', instructions: '' });
 
-const StatCard: React.FC<{
-  icon: React.ReactNode;
-  title: string;
-  value: string | number;
-  delay: number;
-}> = ({ icon, title, value, delay }) => (
-  <motion.div
-    initial={{ opacity: 0, y: 20 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ delay }}
-    className="w-full h-full flex"
-  >
-    <Card className="hover:shadow-md transition-shadow h-full w-full flex flex-col justify-between">
-      <div className="flex items-start justify-between w-full h-full min-h-[64px]">
-        <div className="flex flex-col justify-between h-full">
-          <p className="text-sm text-text-secondary mb-1">{title}</p>
-          <h3 className={`font-bold text-text-primary ${typeof value === 'string' && value.length > 8 ? 'text-xl leading-tight' : 'text-3xl'}`}>
-            {value}
-          </h3>
-        </div>
-        <div className="p-3 bg-primary-teal/10 rounded-lg flex-shrink-0 ml-2">{icon}</div>
-      </div>
-    </Card>
-  </motion.div>
+const ageFrom = (dob?: string) => {
+  if (!dob) return null;
+  const d = new Date(dob);
+  if (Number.isNaN(d.getTime())) return null;
+  const now = new Date();
+  let age = now.getFullYear() - d.getFullYear();
+  if (now.getMonth() < d.getMonth() || (now.getMonth() === d.getMonth() && now.getDate() < d.getDate())) age--;
+  return age;
+};
+
+const Detail: React.FC<{ icon: React.ReactNode; label: string; value?: string }> = ({ icon, label, value }) => (
+  <div className="flex gap-3">
+    <span className="mt-0.5 text-primary-teal">{icon}</span>
+    <div className="min-w-0">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p className="break-words text-sm font-medium text-slate-800">{value || 'Not recorded'}</p>
+    </div>
+  </div>
 );
 
 export const DoctorDashboard: React.FC = () => {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const { visits, loading, error, reload, updateStatus } = useVisits();
+  const today = localDate();
 
-  const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
-  const [patients, setPatients] = useState<Patient[]>([]);
-
-  // Modal States
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
-
-  // Prescription Form States
+  const [open, setOpen] = useState<Visit | null>(null);
   const [diagnosis, setDiagnosis] = useState('');
   const [notes, setNotes] = useState('');
-  const [medications, setMedications] = useState<Medication[]>([
-    { name: '', dosage: '', frequency: '', duration: '', instructions: '' }
-  ]);
+  const [meds, setMeds] = useState<Med[]>([blankMed()]);
+  const [saving, setSaving] = useState(false);
 
-  // Load from local storage on mount
-  useEffect(() => {
-    // 1. Appointments
-    const savedAppts = localStorage.getItem('mediflow_appointments');
-    if (savedAppts) {
-      try {
-        setAppointments(JSON.parse(savedAppts));
-      } catch {}
-    }
+  const todays = useMemo(
+    () => visits.filter((v) => v.date === today && v.status !== 'cancelled').sort(byTime),
+    [visits, today]
+  );
+  const waiting = todays.filter((v) => v.status === 'confirmed');
+  const toCome = todays.filter((v) => v.status === 'scheduled');
+  const seen = todays.filter((v) => v.status === 'completed');
+  const next = waiting[0] ?? toCome[0];
 
-    // 2. Prescriptions
-    const savedPrescriptions = localStorage.getItem('mediflow_prescriptions');
-    if (savedPrescriptions) {
-      try {
-        setPrescriptions(JSON.parse(savedPrescriptions));
-      } catch {}
-    }
-
-    // 3. Patients
-    const savedPatients = localStorage.getItem('mediflow_patients');
-    if (savedPatients) {
-      try {
-        setPatients(JSON.parse(savedPatients));
-      } catch {}
-    } else {
-      setPatients(mockPatients);
-      localStorage.setItem('mediflow_patients', JSON.stringify(mockPatients));
-    }
-  }, []);
-
-  // Filter appointments for the logged-in doctor
-  const doctorAppointments = appointments.filter(
-    (apt) => apt.doctorName.toLowerCase() === user?.name.toLowerCase()
+  const upcoming = useMemo(
+    () => visits.filter((v) => v.date > today && v.status === 'scheduled').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).slice(0, 5),
+    [visits, today]
   );
 
-  // Filter by today's date ('2026-06-16' in mock app context)
-  const todayAppointments = doctorAppointments.filter(
-    (apt) => apt.date === '2026-06-16' && apt.status !== 'cancelled'
-  );
-
-  // Pending Patients today (scheduled or confirmed)
-  const pendingPatients = todayAppointments.filter(
-    (apt) => apt.status === 'scheduled' || apt.status === 'confirmed'
-  );
-
-  // Unique Patients today
-  const uniquePatientsTodayCount = Array.from(
-    new Set(todayAppointments.map((apt) => apt.patientId))
-  ).length;
-
-  // Next Appointment Check
-  let nextApptText = 'No more today';
-  if (pendingPatients.length > 0) {
-    const sorted = [...pendingPatients].sort((a, b) => a.time.localeCompare(b.time));
-    nextApptText = `${sorted[0].time} (${sorted[0].patientName})`;
-  }
-
-  // Calculate age from date of birth
-  const calculateAge = (dobString: string) => {
-    if (!dobString) return 0;
-    const dob = new Date(dobString);
-    const diffMs = Date.now() - dob.getTime();
-    const ageDate = new Date(diffMs);
-    return Math.abs(ageDate.getUTCFullYear() - 1970);
-  };
-
-  // Open Patient Details and Prescription Modal
-  const openPatientModal = (patientId: string, patientName: string) => {
-    // Find patient in state
-    let patient = patients.find((p) => p.id === patientId);
-    if (!patient) {
-      // Fallback patient construction
-      patient = {
-        id: patientId,
-        name: patientName,
-        email: `${patientName.toLowerCase().replace(/\s+/g, '.')}@email.com`,
-        phone: '1234567890',
-        dateOfBirth: '1990-01-01',
-        gender: 'male',
-        address: '123 Healthcare District, NY',
-        bloodGroup: 'O+',
-        emergencyContact: '0987654321',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-    }
-    setSelectedPatient(patient);
-    setIsModalOpen(true);
-  };
-
-  // Form Medication handlers
-  const handleMedicationChange = (index: number, field: keyof Medication, value: string) => {
-    const updated = [...medications];
-    updated[index] = { ...updated[index], [field]: value };
-    setMedications(updated);
-  };
-
-  const addMedicationField = () => {
-    setMedications([
-      ...medications,
-      { name: '', dosage: '', frequency: '', duration: '', instructions: '' }
-    ]);
-  };
-
-  const removeMedicationField = (index: number) => {
-    if (medications.length === 1) return;
-    const updated = medications.filter((_, i) => i !== index);
-    setMedications(updated);
-  };
-
-  // Submit Prescription
-  const handleAddPrescription = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedPatient) return;
-
-    if (!diagnosis.trim()) {
-      showToast('error', 'Diagnosis is required');
-      return;
-    }
-
-    const activeMedications = medications.filter((m) => m.name.trim() !== '');
-    if (activeMedications.length === 0) {
-      showToast('error', 'At least one medication is required');
-      return;
-    }
-
-    // Verify all active medications have dosage, frequency, and duration
-    for (const med of activeMedications) {
-      if (!med.dosage.trim() || !med.frequency.trim() || !med.duration.trim()) {
-        showToast('error', 'All medications must have dosage, frequency, and duration details');
-        return;
-      }
-    }
-
-    const newPrescription: Prescription = {
-      id: Math.random().toString(36).substr(2, 9),
-      patientId: selectedPatient.id,
-      patientName: selectedPatient.name,
-      doctorId: user?.id || '2',
-      doctorName: user?.name || 'Dr. Michael Chen',
-      diagnosis: diagnosis,
-      medications: activeMedications,
-      notes: notes,
-      date: '2026-06-16',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    const updatedPrescriptions = [newPrescription, ...prescriptions];
-    setPrescriptions(updatedPrescriptions);
-    localStorage.setItem('mediflow_prescriptions', JSON.stringify(updatedPrescriptions));
-
-    // Push prescription notification to patient
-    const savedNotifs = localStorage.getItem('mediflow_notifications');
-    let allNotifs = [];
-    if (savedNotifs) {
-      try {
-        allNotifs = JSON.parse(savedNotifs);
-      } catch {}
-    }
-    const newNotif = {
-      id: Math.random().toString(36).substr(2, 9),
-      userId: selectedPatient.id,
-      type: 'prescription' as const,
-      title: 'New Prescription Generated',
-      message: `${user?.name} has added a new prescription for you.`,
-      isRead: false,
-      createdAt: new Date().toISOString(),
-      link: '/prescriptions',
-    };
-    localStorage.setItem('mediflow_notifications', JSON.stringify([newNotif, ...allNotifs]));
-
-    showToast('success', 'Prescription added successfully');
-
-    // Reset Form
+  const startVisit = (v: Visit) => {
+    setOpen(v);
     setDiagnosis('');
     setNotes('');
-    setMedications([{ name: '', dosage: '', frequency: '', duration: '', instructions: '' }]);
-    setIsModalOpen(false);
+    setMeds([blankMed()]);
   };
+
+  const setMed = (i: number, field: keyof Med, value: string) =>
+    setMeds((m) => m.map((x, idx) => (idx === i ? { ...x, [field]: value } : x)));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!open) return;
+    const filled = meds.filter((m) => m.medication_name.trim());
+    if (!diagnosis.trim()) return showToast('error', 'Add a diagnosis before sending.');
+    if (filled.length === 0) return showToast('error', 'Add at least one medicine.');
+    if (filled.some((m) => !m.dosage.trim() || !m.frequency.trim() || !m.duration.trim()))
+      return showToast('error', 'Each medicine needs a dosage, frequency and duration.');
+
+    setSaving(true);
+    try {
+      await axiosInstance.post('/prescriptions/', {
+        patient_id: open.patientId,
+        doctor_id: open.doctorId,
+        diagnosis: diagnosis.trim(),
+        notes: notes.trim() || undefined,
+        prescription_date: today,
+        medications: filled,
+      });
+      if (open.status !== 'completed') await updateStatus(open.id, 'completed').catch(() => undefined);
+      showToast('success', `Prescription sent to ${open.patientName}`);
+      setOpen(null);
+    } catch (err: any) {
+      showToast('error', err?.response?.data?.detail || 'Could not send the prescription. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const p = open?.patient;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-text-primary">Doctor Dashboard</h1>
-        <p className="text-sm text-text-secondary mt-1">
-          Welcome back, {user?.name || 'Doctor'}. Here is your schedule and patient flow.
-        </p>
+      <PageHeader
+        title={`${greeting()}, ${user?.name ?? 'Doctor'}`}
+        subtitle={formatDate(new Date(), 'EEEE, d MMMM')}
+      />
+
+      {error && <ErrorBanner message={error} onRetry={reload} />}
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Stat label="Waiting for you" value={error ? null : waiting.length} loading={loading} tone="strong" />
+        <Stat label="Yet to arrive" value={error ? null : toCome.length} loading={loading} />
+        <Stat label="Seen today" value={error ? null : seen.length} loading={loading} />
+        <div className="rounded-2xl bg-white p-5 ring-1 ring-slate-200/80">
+          <p className="text-sm text-slate-500">Next up</p>
+          {loading ? (
+            <div className="mt-3 h-9 w-24 animate-pulse rounded-lg bg-slate-100" />
+          ) : next ? (
+            <>
+              <p className="mt-3 font-display text-2xl font-semibold tracking-tight text-pine">{next.time ? formatTime(next.time) : 'Today'}</p>
+              <p className="mt-1 truncate text-xs text-slate-500">{next.patientName}</p>
+            </>
+          ) : (
+            <p className="mt-3 text-sm text-slate-500">No one else today</p>
+          )}
+        </div>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <StatCard
-          icon={<Calendar className="w-6 h-6 text-primary-teal" />}
-          title="Today's Appointments"
-          value={todayAppointments.length}
-          delay={0}
-        />
-        <StatCard
-          icon={<Users className="w-6 h-6 text-primary-teal" />}
-          title="New Patients"
-          value={uniquePatientsTodayCount}
-          delay={0.1}
-        />
-        <StatCard
-          icon={<Users className="w-6 h-6 text-primary-teal" />}
-          title="Pending Patients"
-          value={pendingPatients.length}
-          delay={0.2}
-        />
-        <StatCard
-          icon={<Clock className="w-6 h-6 text-primary-teal" />}
-          title="Next Appointment In"
-          value={nextApptText}
-          delay={0.3}
-        />
-      </div>
-
-
-
-      {/* Today's Schedule & Appointments */}
-      <div className="grid grid-cols-1 gap-6">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-        >
-          <Card>
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-text-primary">
-                Today's Schedule
-              </h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-border">
-                    <th className="pb-3 text-sm font-semibold text-text-secondary">Time</th>
-                    <th className="pb-3 text-sm font-semibold text-text-secondary">Patient</th>
-                    <th className="pb-3 text-sm font-semibold text-text-secondary">Type</th>
-                    <th className="pb-3 text-sm font-semibold text-text-secondary">Status</th>
-                    <th className="pb-3 text-sm font-semibold text-text-secondary text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {todayAppointments.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-sm text-text-secondary">
-                        No appointments scheduled for today
-                      </td>
-                    </tr>
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Panel title="Today’s queue" className="lg:col-span-2">
+          {loading ? (
+            <ListSkeleton rows={4} />
+          ) : todays.length === 0 ? (
+            <EmptyPanel icon={<CalendarDays className="h-8 w-8" />} title="No appointments today" body="Patients who book with you for today will appear here in time order." />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {todays.map((v) => (
+                <li key={v.id} className="flex items-center gap-4 py-3">
+                  <span className="w-[72px] shrink-0 whitespace-nowrap font-display text-sm font-semibold tabular-nums text-pine">
+                    {v.time ? formatTime(v.time) : '—'}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-slate-800">{v.patientName}</p>
+                    <p className="truncate text-sm text-slate-500">
+                      {sentence(v.type)}
+                      {v.reason ? ` · ${v.reason}` : ''}
+                    </p>
+                  </div>
+                  <StatusPill status={v.status} />
+                  {v.status === 'completed' ? (
+                    <CheckCircle2 className="h-5 w-5 text-emerald-500" aria-label="Done" />
                   ) : (
-                    todayAppointments.map((apt) => (
-                      <tr key={apt.id} className="border-b border-border/50 last:border-0 hover:bg-primary-secondary/20 transition-colors">
-                        <td className="py-3 text-sm font-semibold text-text-primary">{apt.time}</td>
-                        <td className="py-3 text-sm">
-                          <button
-                            onClick={() => openPatientModal(apt.patientId, apt.patientName)}
-                            className="font-semibold text-primary-teal hover:underline hover:text-primary-dark-teal transition-colors text-left"
-                          >
-                            {apt.patientName}
-                          </button>
-                        </td>
-                        <td className="py-3 text-sm text-text-secondary capitalize">{apt.type}</td>
-                        <td className="py-3">
-                          <span className={`inline-flex px-2 py-1 text-xs rounded-full font-medium capitalize ${
-                            apt.status === 'confirmed' ? 'bg-amber-100 text-amber-700' :
-                            apt.status === 'scheduled' ? 'bg-blue-100 text-blue-700' :
-                            apt.status === 'completed' ? 'bg-green-100 text-green-700' :
-                            'bg-gray-100 text-gray-700'
-                          }`}>
-                            {apt.status === 'confirmed' ? 'waiting' : apt.status}
-                          </span>
-                        </td>
-                        <td className="py-3 text-right">
-                          <Button
-                            size="sm"
-                            onClick={() => openPatientModal(apt.patientId, apt.patientName)}
-                          >
-                            Start Visit
-                          </Button>
-                        </td>
-                      </tr>
-                    ))
+                    <button
+                      onClick={() => startVisit(v)}
+                      className={`rounded-full px-3.5 py-1.5 text-sm font-medium ${
+                        v.status === 'confirmed'
+                          ? 'bg-primary-teal text-white hover:bg-primary-dark-teal'
+                          : 'bg-white text-pine ring-1 ring-slate-200 hover:ring-primary-teal'
+                      }`}
+                    >
+                      Start visit
+                    </button>
                   )}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        </motion.div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel title="Coming up" action={<Link to="/appointments" className="text-sm text-primary-teal hover:underline">All</Link>}>
+          {loading ? (
+            <ListSkeleton rows={3} />
+          ) : upcoming.length === 0 ? (
+            <p className="text-sm text-slate-500">No future bookings yet.</p>
+          ) : (
+            <ul className="space-y-3">
+              {upcoming.map((v) => (
+                <li key={v.id} className="flex items-center gap-3">
+                  <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-mist text-center leading-none">
+                    <span className="font-display text-base font-semibold text-pine">{formatDate(v.date, 'd')}</span>
+                    <span className="text-[10px] text-slate-500">{formatDate(v.date, 'MMM')}</span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-slate-800">{v.patientName}</p>
+                    <p className="text-xs text-slate-500">{v.time ? formatTime(v.time) : ''}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
       </div>
 
-      {/* Patient Profile and Add Prescription Modal */}
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setSelectedPatient(null);
-        }}
-        title="Patient Profile & Prescription Details"
-        size="xl"
-      >
-        {selectedPatient && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 max-h-[80vh] overflow-y-auto pr-2">
-            {/* Patient Profile Card (Left Panel) */}
-            <div className="lg:col-span-1 bg-primary-secondary/30 p-5 rounded-xl border border-border flex flex-col space-y-5">
-              <div className="text-center pb-4 border-b border-border">
-                <div className="w-16 h-16 bg-primary-teal text-white rounded-full flex items-center justify-center text-xl font-bold mx-auto mb-3 shadow-sm">
-                  {selectedPatient.name.charAt(0)}
+      <Modal isOpen={!!open} onClose={() => setOpen(null)} title={open ? `Visit: ${open.patientName}` : 'Visit'} size="xl">
+        {open && (
+          <div className="grid max-h-[78vh] gap-6 overflow-y-auto pr-1 lg:grid-cols-[260px_1fr]">
+            <aside className="space-y-5 rounded-2xl bg-mist p-5">
+              <div className="flex items-center gap-3">
+                <div className="grid h-12 w-12 place-items-center rounded-full bg-pine font-semibold text-white">
+                  {getInitials(open.patientName)}
                 </div>
-                <h4 className="text-lg font-bold text-text-primary">{selectedPatient.name}</h4>
-                <p className="text-xs text-text-secondary capitalize mt-0.5">
-                  {selectedPatient.gender} • {calculateAge(selectedPatient.dateOfBirth)} years old
-                </p>
-              </div>
-
-              <div className="space-y-4 text-sm flex-1">
-                <div className="flex items-start gap-2.5">
-                  <Calendar className="w-4 h-4 text-primary-teal mt-0.5 flex-shrink-0" />
-                  <div>
-                    <span className="text-xs text-text-secondary block font-medium">Date of Birth</span>
-                    <span className="text-text-primary font-semibold">{formatDate(selectedPatient.dateOfBirth)}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5">
-                  <Heart className="w-4 h-4 text-primary-teal mt-0.5 flex-shrink-0" />
-                  <div>
-                    <span className="text-xs text-text-secondary block font-medium">Blood Group</span>
-                    <span className="text-text-primary font-semibold">{selectedPatient.bloodGroup || 'Not provided'}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5">
-                  <Phone className="w-4 h-4 text-primary-teal mt-0.5 flex-shrink-0" />
-                  <div>
-                    <span className="text-xs text-text-secondary block font-medium">Phone Number</span>
-                    <span className="text-text-primary font-semibold">{selectedPatient.phone}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5">
-                  <Mail className="w-4 h-4 text-primary-teal mt-0.5 flex-shrink-0" />
-                  <div>
-                    <span className="text-xs text-text-secondary block font-medium">Email Address</span>
-                    <span className="text-text-primary font-semibold break-all">{selectedPatient.email}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5">
-                  <MapPin className="w-4 h-4 text-primary-teal mt-0.5 flex-shrink-0" />
-                  <div>
-                    <span className="text-xs text-text-secondary block font-medium">Home Address</span>
-                    <span className="text-text-primary font-semibold leading-relaxed">{selectedPatient.address}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5 pt-2 border-t border-border/60">
-                  <ShieldAlert className="w-4 h-4 text-primary-teal mt-0.5 flex-shrink-0" />
-                  <div>
-                    <span className="text-xs text-text-secondary block font-medium">Emergency Contact</span>
-                    <span className="text-text-primary font-semibold">{selectedPatient.emergencyContact || 'Not specified'}</span>
-                  </div>
+                <div>
+                  <p className="font-display text-lg font-semibold text-pine">{open.patientName}</p>
+                  <p className="text-xs text-slate-500">
+                    {[p?.gender ? p.gender[0].toUpperCase() + p.gender.slice(1) : null, ageFrom(p?.date_of_birth) !== null ? `${ageFrom(p?.date_of_birth)} years old` : null].filter(Boolean).join(', ') || 'Profile incomplete'}
+                  </p>
                 </div>
               </div>
-            </div>
-
-            {/* Add Prescription Form (Right Panel) */}
-            <div className="lg:col-span-2 space-y-4">
-              <div className="pb-2 border-b border-border">
-                <h3 className="text-base font-bold text-text-primary">Generate Prescription</h3>
-                <p className="text-xs text-text-secondary">Assign medications and instructions for {selectedPatient.name}</p>
+              <div className="space-y-3.5">
+                <Detail icon={<Droplet className="h-4 w-4" />} label="Blood group" value={p?.blood_group} />
+                <Detail icon={<Phone className="h-4 w-4" />} label="Phone" value={p?.users?.phone} />
+                <Detail icon={<Mail className="h-4 w-4" />} label="Email" value={p?.users?.email} />
+                <Detail icon={<MapPin className="h-4 w-4" />} label="Address" value={p?.address} />
+                <Detail icon={<Stethoscope className="h-4 w-4" />} label="Reason for visit" value={open.reason} />
               </div>
+            </aside>
 
-              <form onSubmit={handleAddPrescription} className="space-y-4">
-                <Input
-                  label="Diagnosis"
-                  placeholder="e.g. Hypertension, Seasonal Influenza"
-                  value={diagnosis}
-                  onChange={(e) => setDiagnosis(e.target.value)}
-                  required
-                />
+            <form onSubmit={submit} className="space-y-5">
+              <Input label="Diagnosis" value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder="e.g. Viral fever" />
 
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-semibold text-text-primary">Medications</label>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={addMedicationField}
-                      className="text-xs text-primary-teal hover:bg-primary-teal/5"
-                    >
-                      <Plus className="w-3.5 h-3.5 mr-1" />
-                      Add Medication
-                    </Button>
+              <fieldset className="space-y-3">
+                <legend className="mb-1.5 text-sm font-medium text-text-primary">Medicines</legend>
+                {meds.map((m, i) => (
+                  <div key={i} className="rounded-xl p-4 ring-1 ring-slate-200">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Input placeholder="Medicine" aria-label="Medicine" value={m.medication_name} onChange={(e) => setMed(i, 'medication_name', e.target.value)} />
+                      <Input placeholder="Dosage, e.g. 500 mg" aria-label="Dosage" value={m.dosage} onChange={(e) => setMed(i, 'dosage', e.target.value)} />
+                      <Input placeholder="Frequency, e.g. twice a day" aria-label="Frequency" value={m.frequency} onChange={(e) => setMed(i, 'frequency', e.target.value)} />
+                      <Input placeholder="Duration, e.g. 5 days" aria-label="Duration" value={m.duration} onChange={(e) => setMed(i, 'duration', e.target.value)} />
+                    </div>
+                    <div className="mt-3 flex items-center gap-3">
+                      <Input placeholder="Instructions (optional)" aria-label="Instructions" value={m.instructions} onChange={(e) => setMed(i, 'instructions', e.target.value)} />
+                      {meds.length > 1 && (
+                        <button type="button" onClick={() => setMeds((x) => x.filter((_, idx) => idx !== i))} className="rounded-full p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600" aria-label="Remove medicine">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
+                ))}
+                <button type="button" onClick={() => setMeds((x) => [...x, blankMed()])} className="inline-flex items-center gap-1.5 text-sm font-medium text-primary-teal hover:underline">
+                  <Plus className="h-4 w-4" aria-hidden /> Add another medicine
+                </button>
+              </fieldset>
 
-                  <div className="space-y-3">
-                    {medications.map((med, index) => (
-                      <div key={index} className="p-3.5 bg-primary-secondary/20 border border-border/60 rounded-xl space-y-3 relative">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">Medication #{index + 1}</span>
-                          {medications.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => removeMedicationField(index)}
-                              className="text-text-secondary hover:text-danger p-1 rounded transition-colors"
-                            >
-                              <Trash className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
+              <Textarea label="Notes for the patient (optional)" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          <Input
-                            label="Medication Name"
-                            placeholder="e.g. Lisinopril"
-                            value={med.name}
-                            onChange={(e) => handleMedicationChange(index, 'name', e.target.value)}
-                            required={index === 0}
-                          />
-                          <div className="grid grid-cols-3 gap-2">
-                            <Input
-                              label="Dosage"
-                              placeholder="10mg"
-                              value={med.dosage}
-                              onChange={(e) => handleMedicationChange(index, 'dosage', e.target.value)}
-                              required={med.name.trim() !== ''}
-                            />
-                            <Input
-                              label="Freq."
-                              placeholder="1x daily"
-                              value={med.frequency}
-                              onChange={(e) => handleMedicationChange(index, 'frequency', e.target.value)}
-                              required={med.name.trim() !== ''}
-                            />
-                            <Input
-                              label="Dur."
-                              placeholder="30 days"
-                              value={med.duration}
-                              onChange={(e) => handleMedicationChange(index, 'duration', e.target.value)}
-                              required={med.name.trim() !== ''}
-                            />
-                          </div>
-                        </div>
-
-                        <Input
-                          label="Instructions (Optional)"
-                          placeholder="e.g. Take in the morning with food"
-                          value={med.instructions || ''}
-                          onChange={(e) => handleMedicationChange(index, 'instructions', e.target.value)}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <Textarea
-                  label="Additional Notes (Optional)"
-                  placeholder="e.g. Rest for 3 days, avoid physical stress..."
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  rows={3}
-                />
-
-                <div className="flex justify-end gap-3 pt-3 border-t border-border">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => {
-                      setIsModalOpen(false);
-                      setSelectedPatient(null);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button type="submit">
-                    Save Prescription
-                  </Button>
-                </div>
-              </form>
-            </div>
+              <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+                <Button type="button" variant="secondary" onClick={() => setOpen(null)}>Cancel</Button>
+                <Button type="submit" isLoading={saving}>Send prescription</Button>
+              </div>
+            </form>
           </div>
         )}
       </Modal>

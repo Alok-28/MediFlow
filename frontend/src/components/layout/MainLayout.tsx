@@ -10,7 +10,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-primary-bg">
+    <div className="min-h-screen bg-mist">
       <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
       <div className="lg:pl-[280px]">
         <Navbar onMenuClick={() => setIsSidebarOpen(!isSidebarOpen)} />

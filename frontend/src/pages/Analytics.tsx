@@ -1,255 +1,195 @@
-import React from 'react';
-import { Card } from '../components/ui/Card';
-import { TrendingUp, TrendingDown, Users, UserCog, Calendar, Star } from 'lucide-react';
-import {
-  LineChart,
-  Line,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from 'recharts';
+import React, { useMemo, useState } from 'react';
+import { BarChart3 } from 'lucide-react';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { lastNDays, sentence, STATUS_LABEL, useClinicOverview } from '../lib/clinicData';
+import { formatDate } from '../utils/format';
+import { EmptyPanel, ErrorBanner, PageHeader, Panel, Stat } from '../components/dashboard/parts';
 
-const patientGrowthData = [
-  { month: 'Jan', patients: 340, growth: 12 },
-  { month: 'Feb', patients: 398, growth: 17 },
-  { month: 'Mar', patients: 456, growth: 15 },
-  { month: 'Apr', patients: 502, growth: 10 },
-  { month: 'May', patients: 578, growth: 15 },
-  { month: 'Jun', patients: 634, growth: 10 },
+const RANGES = [
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
 ];
 
-const appointmentTypeData = [
-  { name: 'Consultation', value: 145 },
-  { name: 'Follow-up', value: 89 },
-  { name: 'Emergency', value: 23 },
-];
-
-const doctorWorkloadData = [
-  { doctor: 'Dr. Johnson', appointments: 42 },
-  { doctor: 'Dr. Chen', appointments: 38 },
-  { doctor: 'Dr. Davis', appointments: 35 },
-  { doctor: 'Dr. Wilson', appointments: 29 },
-  { doctor: 'Dr. Brown', appointments: 25 },
-];
-
-const satisfactionData = [
-  { month: 'Jan', score: 4.5 },
-  { month: 'Feb', score: 4.6 },
-  { month: 'Mar', score: 4.7 },
-  { month: 'Apr', score: 4.7 },
-  { month: 'May', score: 4.8 },
-  { month: 'Jun', score: 4.8 },
-];
-
-const COLORS = ['#2FA084', '#6FCF97', '#F59E0B'];
-
-const StatCard: React.FC<{
-  icon: React.ReactNode;
-  title: string;
-  value: string;
-  trend: number;
-  trendLabel: string;
-  invertColor?: boolean;
-}> = ({ icon, title, value, trend, trendLabel, invertColor = false }) => {
-  const isSuccess = invertColor ? trend <= 0 : trend >= 0;
-  return (
-    <Card>
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-sm text-text-secondary mb-1">{title}</p>
-          <h3 className="text-2xl font-bold text-text-primary mb-2">{value}</h3>
-          <div className="flex items-center gap-1">
-            {trend >= 0 ? (
-              <TrendingUp className="w-4 h-4 text-success" />
-            ) : (
-              <TrendingDown className="w-4 h-4 text-danger" />
-            )}
-            <span className={`text-sm font-medium ${isSuccess ? 'text-success' : 'text-danger'}`}>
-              {Math.abs(trend)}%
-            </span>
-            <span className="text-sm text-text-secondary">{trendLabel}</span>
-          </div>
-        </div>
-        <div className="p-3 bg-primary-teal/10 rounded-lg">{icon}</div>
-      </div>
-    </Card>
-  );
+const STATUS_COLOR: Record<string, string> = {
+  completed: '#2FA084',
+  confirmed: '#E3A23B',
+  scheduled: '#7DB9E8',
+  'no-show': '#E07A7A',
+  cancelled: '#CBD5E1',
 };
 
+const tooltipStyle = { borderRadius: 12, border: '1px solid #E2E8F0', fontSize: 13 };
+
 export const Analytics: React.FC = () => {
+  const { visits, patients, doctors, loading, error } = useClinicOverview();
+  const [range, setRange] = useState(30);
+
+  const days = useMemo(() => lastNDays(range), [range]);
+  const inRange = useMemo(() => {
+    const from = days[0];
+    const to = days[days.length - 1];
+    return visits.filter((v) => v.date >= from && v.date <= to);
+  }, [visits, days]);
+
+  const daily = useMemo(
+    () => days.map((d) => ({ date: d, count: inRange.filter((v) => v.date === d && v.status !== 'cancelled').length })),
+    [days, inRange]
+  );
+
+  const byStatus = useMemo(() => {
+    const counts: Record<string, number> = {};
+    inRange.forEach((v) => (counts[v.status] = (counts[v.status] ?? 0) + 1));
+    return ['completed', 'confirmed', 'scheduled', 'no-show', 'cancelled']
+      .map((s) => ({ status: s, label: STATUS_LABEL[s], count: counts[s] ?? 0 }))
+      .filter((s) => s.count > 0);
+  }, [inRange]);
+
+  const byDoctor = useMemo(() => {
+    const m = new Map<string, number>();
+    inRange.filter((v) => v.status !== 'cancelled').forEach((v) => m.set(v.doctorName, (m.get(v.doctorName) ?? 0) + 1));
+    return [...m.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 8);
+  }, [inRange]);
+
+  const byType = useMemo(() => {
+    const m = new Map<string, number>();
+    inRange.filter((v) => v.status !== 'cancelled').forEach((v) => m.set(v.type, (m.get(v.type) ?? 0) + 1));
+    return [...m.entries()].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
+  }, [inRange]);
+
+  const total = inRange.length;
+  const completed = inRange.filter((v) => v.status === 'completed').length;
+  const cancelled = inRange.filter((v) => v.status === 'cancelled').length;
+  const noShow = inRange.filter((v) => v.status === 'no-show').length;
+  const finished = completed + noShow;
+  const showRate = finished > 0 ? Math.round((completed / finished) * 100) : null;
+  const typeMax = Math.max(1, ...byType.map((t) => t.count));
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-text-primary">Analytics</h1>
-        <p className="text-sm text-text-secondary mt-1">
-          Comprehensive analytics and insights
-        </p>
-      </div>
-
-      {/* Stats Overview */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <StatCard
-          icon={<Users className="w-6 h-6 text-primary-teal" />}
-          title="Total Patients"
-          value="634"
-          trend={10}
-          trendLabel="vs last month"
-        />
-        <StatCard
-          icon={<UserCog className="w-6 h-6 text-primary-teal" />}
-          title="Active Doctors"
-          value="24"
-          trend={8}
-          trendLabel="vs last month"
-        />
-        <StatCard
-          icon={<Calendar className="w-6 h-6 text-primary-teal" />}
-          title="Appointments"
-          value="257"
-          trend={15}
-          trendLabel="this month"
-        />
-        <StatCard
-          icon={<Star className="w-6 h-6 text-primary-teal" />}
-          title="Satisfaction Rate"
-          value="4.8/5.0"
-          trend={4}
-          trendLabel="vs last month"
-        />
-      </div>
-
-      {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Patient Growth */}
-        <Card>
-          <h3 className="text-lg font-semibold text-text-primary mb-4">Patient Growth Trend</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={patientGrowthData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-              <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="#64748B" />
-              <YAxis tick={{ fontSize: 12 }} stroke="#64748B" />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#fff',
-                  border: '1px solid #E5E7EB',
-                  borderRadius: '8px',
-                }}
-              />
-              <Legend />
-              <Line
-                type="monotone"
-                dataKey="patients"
-                stroke="#2FA084"
-                strokeWidth={3}
-                dot={{ fill: '#2FA084', r: 4 }}
-                name="Total Patients"
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </Card>
-
-        {/* Appointment Types */}
-        <Card>
-          <h3 className="text-lg font-semibold text-text-primary mb-4">
-            Appointments by Type
-          </h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <PieChart>
-              <Pie
-                data={appointmentTypeData}
-                cx="50%"
-                cy="50%"
-                labelLine={false}
-                label={({ name, percent }) => `${name} ${((percent || 0) * 100).toFixed(0)}%`}
-                outerRadius={100}
-                fill="#8884d8"
-                dataKey="value"
+      <PageHeader
+        title="Reports"
+        subtitle="Calculated from your clinic’s own appointment records."
+        action={
+          <div role="radiogroup" aria-label="Date range" className="inline-flex self-start rounded-full bg-white p-1 ring-1 ring-slate-200">
+            {RANGES.map((r) => (
+              <button
+                key={r.days}
+                role="radio"
+                aria-checked={range === r.days}
+                onClick={() => setRange(r.days)}
+                className={`rounded-full px-3.5 py-1.5 text-sm transition-colors ${
+                  range === r.days ? 'bg-pine font-medium text-white' : 'text-slate-600 hover:text-pine'
+                }`}
               >
-                {appointmentTypeData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                ))}
-              </Pie>
-              <Tooltip />
-            </PieChart>
-          </ResponsiveContainer>
-        </Card>
+                {r.label}
+              </button>
+            ))}
+          </div>
+        }
+      />
 
-        {/* Doctor Workload */}
-        <Card>
-          <h3 className="text-lg font-semibold text-text-primary mb-4">
-            Doctor Workload (This Month)
-          </h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={doctorWorkloadData} layout="vertical">
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-              <XAxis type="number" tick={{ fontSize: 12 }} stroke="#64748B" />
-              <YAxis
-                type="category"
-                dataKey="doctor"
-                tick={{ fontSize: 12 }}
-                stroke="#64748B"
-                width={100}
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#fff',
-                  border: '1px solid #E5E7EB',
-                  borderRadius: '8px',
-                }}
-              />
-              <Bar dataKey="appointments" fill="#6FCF97" radius={[0, 8, 8, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
+      {error && <ErrorBanner message={error} />}
 
-        {/* Satisfaction Trend */}
-        <Card>
-          <h3 className="text-lg font-semibold text-text-primary mb-4">Patient Satisfaction Trend</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={satisfactionData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-              <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="#64748B" />
-              <YAxis tick={{ fontSize: 12 }} stroke="#64748B" />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#fff',
-                  border: '1px solid #E5E7EB',
-                  borderRadius: '8px',
-                }}
-                formatter={(value: any) => [`${value} / 5.0`, 'Satisfaction']}
-              />
-              <Bar dataKey="score" fill="#2FA084" radius={[8, 8, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Stat label={`Appointments, last ${range} days`} value={error ? null : total} loading={loading} tone="strong" hint={cancelled ? `${cancelled} cancelled` : undefined} />
+        <Stat label="Completed" value={error ? null : completed} loading={loading} />
+        <Stat
+          label="Turned up"
+          value={showRate}
+          suffix="%"
+          loading={loading}
+          hint={showRate === null ? 'Needs completed visits or no-shows' : 'Completed visits vs no-shows'}
+        />
+        <Stat label="Registered patients" value={patients} loading={loading} hint={doctors !== null ? `${doctors} doctors` : undefined} />
       </div>
 
-      {/* Additional Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <Card>
-          <h4 className="text-sm font-semibold text-text-primary mb-3">Prescriptions Filled</h4>
-          <p className="text-3xl font-bold text-text-primary">184</p>
-          <p className="text-sm text-success mt-2">+8% from last month</p>
-        </Card>
-        <Card>
-          <h4 className="text-sm font-semibold text-text-primary mb-3">Patient Satisfaction</h4>
-          <p className="text-3xl font-bold text-text-primary">4.8/5.0</p>
-          <p className="text-sm text-success mt-2">+0.2 from last month</p>
-        </Card>
-        <Card>
-          <h4 className="text-sm font-semibold text-text-primary mb-3">Appointment Show Rate</h4>
-          <p className="text-3xl font-bold text-text-primary">94%</p>
-          <p className="text-sm text-success mt-2">+3% from last month</p>
-        </Card>
-      </div>
+      <Panel title="Bookings per day">
+        {loading ? (
+          <div className="h-[260px] animate-pulse rounded-xl bg-slate-100" />
+        ) : total === 0 ? (
+          <EmptyPanel icon={<BarChart3 className="h-8 w-8" />} title={`No appointments in the last ${range} days`} body="Charts appear once appointments are booked." />
+        ) : (
+          <ResponsiveContainer width="100%" height={260}>
+            <AreaChart data={daily} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+              <defs>
+                <linearGradient id="bookings" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#2FA084" stopOpacity={0.25} />
+                  <stop offset="100%" stopColor="#2FA084" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid vertical={false} stroke="#EEF2F1" />
+              <XAxis
+                dataKey="date"
+                tickFormatter={(d) => formatDate(d, range > 7 ? 'd MMM' : 'EEE')}
+                tickLine={false}
+                axisLine={false}
+                minTickGap={24}
+                tick={{ fontSize: 12, fill: '#64748B' }}
+              />
+              <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#94A3B8' }} />
+              <Tooltip labelFormatter={(d) => formatDate(String(d), 'EEE, d MMM')} formatter={(v) => [v, 'Appointments']} contentStyle={tooltipStyle} />
+              <Area type="monotone" dataKey="count" stroke="#2FA084" strokeWidth={2} fill="url(#bookings)" />
+            </AreaChart>
+          </ResponsiveContainer>
+        )}
+      </Panel>
+
+      {!loading && total > 0 && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Panel title="Where appointments ended up">
+            <div className="flex h-3 overflow-hidden rounded-full bg-slate-100" role="img" aria-label="Status breakdown">
+              {byStatus.map((s) => (
+                <div key={s.status} style={{ width: `${(s.count / total) * 100}%`, background: STATUS_COLOR[s.status] }} />
+              ))}
+            </div>
+            <ul className="mt-5 space-y-2.5">
+              {byStatus.map((s) => (
+                <li key={s.status} className="flex items-center gap-3 text-sm">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLOR[s.status] }} aria-hidden />
+                  <span className="flex-1 text-slate-700">{s.label}</span>
+                  <span className="tabular-nums font-medium text-slate-900">{s.count}</span>
+                  <span className="w-12 text-right tabular-nums text-slate-400">{Math.round((s.count / total) * 100)}%</span>
+                </li>
+              ))}
+            </ul>
+
+            {byType.length > 0 && (
+              <>
+                <h3 className="mt-8 font-display text-base font-semibold text-pine">By visit type</h3>
+                <ul className="mt-3 space-y-2.5">
+                  {byType.map((t) => (
+                    <li key={t.type} className="grid grid-cols-[110px_1fr_36px] items-center gap-3 text-sm">
+                      <span className="text-slate-700">{sentence(t.type)}</span>
+                      <span className="h-2 overflow-hidden rounded-full bg-slate-100">
+                        <span className="block h-full rounded-full bg-primary-teal" style={{ width: `${(t.count / typeMax) * 100}%` }} />
+                      </span>
+                      <span className="text-right tabular-nums text-slate-900">{t.count}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Panel>
+
+          <Panel title="Appointments per doctor">
+            {byDoctor.length === 0 ? (
+              <p className="text-sm text-slate-500">Only cancelled appointments in this range.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={Math.max(160, byDoctor.length * 44)}>
+                <BarChart data={byDoctor} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }}>
+                  <XAxis type="number" hide allowDecimals={false} />
+                  <YAxis type="category" dataKey="name" width={130} tickLine={false} axisLine={false} tick={{ fontSize: 13, fill: '#334155' }} />
+                  <Tooltip cursor={{ fill: 'rgba(47,160,132,0.06)' }} formatter={(v) => [v, 'Appointments']} contentStyle={tooltipStyle} />
+                  <Bar dataKey="count" fill="#2FA084" radius={[0, 6, 6, 0]} barSize={18} label={{ position: 'right', fontSize: 12, fill: '#0F2E28' }} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </Panel>
+        </div>
+      )}
     </div>
   );
 };
+
+export default Analytics;

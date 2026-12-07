@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import {
+  Activity,
   LayoutDashboard,
   Users,
   UserCog,
@@ -117,7 +118,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
       >
         {/* Logo */}
         <div className="h-[72px] flex items-center px-6 border-b border-border">
-          <h1 className="text-xl font-bold text-primary-teal tracking-tight">MEDIFLOW</h1>
+          <NavLink to="/" className="flex items-center gap-2 text-pine"><Activity className="h-6 w-6 text-primary-teal" aria-hidden /><span className="font-display text-xl font-semibold tracking-tight">MediFlow</span></NavLink>
         </div>
 
         {/* Navigation */}
@@ -148,7 +149,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         {/* Footer */}
         <div className="p-4 border-t border-border">
           <div className="text-xs text-text-secondary text-center">
-            © 2026 MEDIFLOW
+            © {new Date().getFullYear()} MediFlow
           </div>
         </div>
       </aside>
